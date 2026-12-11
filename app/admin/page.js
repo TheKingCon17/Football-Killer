@@ -42,7 +42,49 @@ export default function Admin() {
       if (m.status === 'open') { const { error } = await sb.rpc('process_deadline', { p_mw: m.id }); if (error) throw error; }
       const { data: fxs } = await sb.from('fixtures').select('*').eq('matchweek_id', m.id);
       const ks = fxs.map((f) => new Date(f.kickoff).getTime()), day = 864e5, d = (t) => new Date(t).toISOString().slice(0, 10);
-      const list = await feed(`dateFrom=${d(Math.min(...ks)
+      const list = await feed(`dateFrom=${d(Math.min(...ks) - day)}&dateTo=${d(Math.max(...ks) + day)}`);
+      let n = 0;
+      for (const f of fxs) { const hit = list.find((x) => tid(x.home) === f.home && tid(x.away) === f.away);
+        if (hit && hit.status === 'FINISHED' && !f.finished) { const { error } = await sb.from('fixtures').update({ home_goals: hit.hg, away_goals: hit.ag, finished: true }).eq('id', f.id); if (error) throw error; n++; } }
+      const { data: r, error: e } = await sb.rpc('process_results', { p_mw: m.id }); if (e) throw e;
+      say(null, `${n} new results saved. ${r.still_pending} picks still waiting for matches to finish.`); load();
+    } catch (e) { say(e); }
+  }
+  const rpc = async (fn, args, sure) => { if (sure && !confirm(sure)) return; const { data, error } = await sb.rpc(fn, args); say(error, data ? JSON.stringify(data) : 'Done'); load(); };
+  if (ok === null) return <p className="msg">Loading…</p>;
+  if (!ok) return (<div className="card"><h2>Admin sign-in</h2><div className="row"><input placeholder="admin email" value={email} onChange={(e) => setEmail(e.target.value)} />
+    <button onClick={async () => { const { error } = await sb.auth.signInWithOtp({ email, options: { emailRedirectTo: location.href } }); say(error, 'Check your email for the sign-in link'); }}>Email me a link</button>
+    <button className="s" onClick={load}>I've signed in</button></div><p>{msg}</p></div>);
+  const gid = mws[0]?.game_id;
+  return (<>
+    <div className="card"><h2>Admin</h2><p className="ok">{msg}</p>
+      <div className="row"><button onClick={() => rpc('lock_registration', { p_game: gid }, 'Lock registration and start the game?')}>Lock registration</button>
+        <button className="s" onClick={() => { const n = prompt('Name of new game?'); if (n) rpc('start_new_game', { p_name: n, p_start: new Date().toISOString().slice(0, 10) }, 'Start a NEW game? All teams reset.'); }}>Start new game</button></div></div>
+    <div className="card"><h2>Matchweek & fixtures</h2>
+      <div className="row"><button onClick={importRound}>Import next gameweek from Premier League</button><button onClick={runResults}>Run results</button></div>
+      <p className="msg">Import creates the next gameweek, all fixtures and the deadline. Run results (after games finish) locks picks, fetches scores, and updates who survives. Select the gameweek in the dropdown first.</p>
+      <div className="row"><input type="number" value={num} onChange={(e) => setNum(+e.target.value)} style={{ width: 80 }} />
+        <button onClick={async () => { const { data: g } = await sb.from('games').select('id').order('id', { ascending: false }).limit(1).single(); const { error } = await sb.from('matchweeks').insert({ game_id: g.id, number: num }); say(error); load(); }}>Create matchweek</button>
+        <select value={mw} onChange={(e) => setMw(e.target.value)}>{mws.map((m) => <option key={m.id} value={m.id}>GW{m.number} · {m.status}{m.deadline ? ' · ' + uk(m.deadline) : ''}</option>)}</select></div>
+      <div className="row"><select value={nf.h} onChange={(e) => setNf({ ...nf, h: e.target.value })}><option value="">Home</option>{teams.map((t) => <option key={t.id} value={t.id}>{t.name}</option>)}</select>
+        <select value={nf.a} onChange={(e) => setNf({ ...nf, a: e.target.value })}><option value="">Away</option>{teams.map((t) => <option key={t.id} value={t.id}>{t.name}</option>)}</select>
+        <input type="datetime-local" value={nf.k} onChange={(e) => setNf({ ...nf, k: e.target.value })} />
+        <button onClick={async () => { const { error } = await sb.from('fixtures').insert({ matchweek_id: +mw, home: +nf.h, away: +nf.a, kickoff: new Date(nf.k).toISOString() }); say(error, 'Fixture added'); }}>Add fixture</button></div>
+      <p className="msg">Kick-off times use your browser's clock (use the UK). Deadline = earliest kick-off.</p>
+      <div className="row"><button onClick={() => rpc('set_deadline_from_fixtures', { p_mw: +mw })}>Set deadline from first fixture</button>
+        <button onClick={() => rpc('process_deadline', { p_mw: +mw }, 'Lock picks, create automatic picks and eliminate second-time misses?')}>Process deadline</button>
+        <button onClick={() => rpc('process_results', { p_mw: +mw }, 'Process results from finished fixtures? Eliminations are permanent.')}>Process results</button></div>
+      {fx.map((f) => <FixtureRow key={f.id} f={f} tn={tn} done={say} />)}</div>
+    <div className="card"><h2>Submit pick on behalf of an entry</h2>
+      <div className="row"><select value={pick.e} onChange={(e) => setPick({ ...pick, e: e.target.value })}><option value="">Entry…</option>{entries.filter((e) => e.status === 'active').map((e) => <option key={e.id} value={e.id}>{e.participants.full_name} (Entry {e.entry_no})</option>)}</select>
+        <select value={pick.t} onChange={(e) => setPick({ ...pick, t: e.target.value })}><option value="">Team…</option>{teams.map((t) => <option key={t.id} value={t.id}>{t.name}</option>)}</select>
+        <button onClick={() => rpc('admin_submit_pick', { p_entry: pick.e, p_team: +pick.t }, 'IMPORTANT: Once submitted, this selection cannot be changed. Submit?')}>Submit</button></div></div>
+    <div className="card"><h2>Rollovers</h2>{rolls.map((r) => <p key={r.id}>Pot £{r.pot} – {r.confirmed ? 'confirmed' : <button onClick={() => rpc('confirm_rollover', { p_id: r.id }, 'Confirm double-or-nothing rollover?')}>Confirm rollover</button>}</p>)}{!rolls.length && <p className="msg">None.</p>}</div>
+    <div className="card"><h2>All entries</h2><div className="scroll"><table><tbody>{entries.map((e) => <tr key={e.id}><td>{e.participants.full_name} (Entry {e.entry_no})</td><td>{e.paid_confirmed ? 'paid ✓' : 'unpaid'}</td><td>{e.status}</td><td>missed {e.missed_count}</td><td><button className="r" onClick={() => rpc('admin_remove_entry', { p_entry: e.id }, `Remove ${e.participants.full_name} (Entry ${e.entry_no})? If it has no pick it is deleted. If it has a locked pick it is hidden from the site and stops counting; the pick itself stays in the records because picks can never be changed.`)}>Remove</button></td></tr>)}</tbody></table></div></div>
+  </>);
+}
+function FixtureRow({ f, tn, done }) {
+  const [h, setH] = useState(f.home_goals ?? ''); const [a, setA] = useState(f.away_goals ?? '');
   return (<div className="row">{tn(f.home)} <input style={{ width: 55 }} type="number" value={h} onChange={(e) => setH(e.target.value)} /> – <input style={{ width: 55 }} type="number" value={a} onChange={(e) => setA(e.target.value)} /> {tn(f.away)}
     {f.finished ? <span className="ok">FT</span> : <button onClick={async () => { const { error } = await sb.from('fixtures').update({ home_goals: +h, away_goals: +a, finished: true }).eq('id', f.id); done(error, 'Result saved'); }}>Mark finished</button>}</div>);
 }
