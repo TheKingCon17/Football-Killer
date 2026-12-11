@@ -12,6 +12,8 @@ export default function Admin() {
     const { data: a } = await sb.rpc('is_admin'); setOk(!!a); if (!a) return;
     const [t, e, m, r] = await Promise.all([sb.from('teams').select('*').order('name'), sb.from('entries').select('id,entry_no,status,missed_count,paid_confirmed,participants(full_name)').eq('removed', false).order('created_at'),
       sb.from('matchweeks').select('*').order('number'), sb.from('rollovers').select('*')]);
+    const bad = [['teams', t], ['entries', e], ['matchweeks', m], ['rollovers', r]].find(([, x]) => x.error);
+    if (bad) setMsg('Could not load ' + bad[0] + ': ' + bad[1].error.message);
     setTeams(t.data || []); setEntries(e.data || []); setMws(m.data || []); setRolls(r.data || []);
     if (!mw && m.data?.length) setMw(String(m.data[m.data.length - 1].id));
   }
