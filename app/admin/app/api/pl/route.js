@@ -1,4 +1,5 @@
 export const dynamic = 'force-dynamic';
+// Server-side proxy to football-data.org so the API token stays secret.
 export async function GET(req) {
   const token = process.env.FOOTBALL_DATA_TOKEN;
   if (!token) return Response.json({ error: 'FOOTBALL_DATA_TOKEN is not set in Vercel (Settings > Environment Variables).' }, { status: 500 });
